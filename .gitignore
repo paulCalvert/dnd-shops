@@ -1,0 +1,8 @@
+# Local-only config and outputs
+tools/local_config.json
+__pycache__/
+*.pyc
+_runs/
+_sources/
+_backup/
+*.tmp
