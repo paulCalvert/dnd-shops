@@ -1,0 +1,39 @@
+# DnD Shops · Supabase keep-alive
+# STAGED, NOT ACTIVE. To switch on: copy to .github/workflows/supabase-keepalive.yml in paulCalvert/dnd-shops,
+# add repo secret SUPABASE_ANON_KEY (Supabase → Project Settings → API Keys → anon / publishable), push.
+#
+# Free-tier Supabase pauses after 7 days with no activity. This calls dnd.keepalive() once a day,
+# which runs a real query, so the project never gets near 7 days idle.
+
+name: supabase-keepalive
+
+on:
+  schedule:
+    - cron: "17 12 * * *"   # daily 12:17 UTC (4:17/5:17 AM Pacific). Off the hour: GitHub delays top-of-hour crons
+  workflow_dispatch: {}      # "Run workflow" button for a manual test
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Call dnd.keepalive()
+        env:
+          SUPABASE_URL: https://ypipkordvwrrwjwmivrv.supabase.co
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          code=$(curl -sS -o body.json -w "%{http_code}" --max-time 30 \
+            -X POST "$SUPABASE_URL/rest/v1/rpc/keepalive" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+            -H "Content-Profile: dnd" \
+            -H "Content-Type: application/json" \
+            -d '{}')
+          cat body.json; echo
+          if [ "$code" != "200" ]; then
+            echo "::error::keepalive returned HTTP $code (paused project = DNS failure or 5xx)"
+            exit 1
+          fi

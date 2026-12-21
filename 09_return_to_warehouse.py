@@ -72,17 +72,6 @@ def return_to_warehouse(shop_name=None):
     # Collect inventory_ids for transaction log
     inventory_ids = [row[0] for row in shop_inventory.select("inventory_id").collect()]
 
-    # Transfer all shop items back to warehouse
-    delta_inv = DeltaTable.forName(spark, "default.inventory")
-
-    delta_inv.update(
-        condition=F.col("character_id").isin(shop_ids),
-        set={
-            "character_id": F.lit(warehouse_char_id),
-            "group_id":     F.lit(warehouse_group_id)
-        }
-    )
-
     # Log transactions ΓÇö one row per item returned
     from pyspark.sql.types import StructType, StructField, LongType, IntegerType, TimestampType
 
@@ -96,6 +85,9 @@ def return_to_warehouse(shop_name=None):
         StructField("transaction_date",  TimestampType(), True),
     ])
 
+    # FIX (2026-12-03): build the log rows BEFORE the update and materialize them.
+    # shop_inventory is lazy: read after the update, the rows already belong to the
+    # warehouse, the filter matches nothing, and 0 transactions were ever logged.
     transaction_rows = shop_inventory.select(
         F.col("inventory_id"),
         F.col("item_id").cast("int"),
@@ -104,6 +96,18 @@ def return_to_warehouse(shop_name=None):
         F.lit(warehouse_char_id).cast("int").alias("to_character_id"),
         F.lit(0).cast("int").alias("transaction_value"),  # no money changes on return
         F.lit(now).alias("transaction_date")
+    )
+    transaction_rows = spark.createDataFrame(transaction_rows.collect(), schema)
+
+    # Transfer all shop items back to warehouse
+    delta_inv = DeltaTable.forName(spark, "default.inventory")
+
+    delta_inv.update(
+        condition=F.col("character_id").isin(shop_ids),
+        set={
+            "character_id": F.lit(warehouse_char_id),
+            "group_id":     F.lit(warehouse_group_id)
+        }
     )
 
     transaction_rows.write.format("delta").mode("append").saveAsTable("default.transactions")
