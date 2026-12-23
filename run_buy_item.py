@@ -1,4 +1,8 @@
 # Databricks notebook source
+# LEGACY (2026-12). Kept for history and the SQL Server -> PySpark migration comments.
+# Replaced by econ_lib.buy_item() / 13_trade_demo in wip/ (README "Legacy" table). Do not run against workspace.default:
+# it writes the old inventory model.
+
 # MAGIC %run ./07_buy_item
 
 # COMMAND ----------

@@ -1,4 +1,8 @@
 # Databricks notebook source
+# LEGACY (2026-12). Kept for history and the SQL Server -> PySpark migration comments.
+# Replaced by 14_simulate_days in wip/ (README "Legacy" table). Do not run against workspace.default:
+# it writes the old inventory model.
+
 # MAGIC %md
 # MAGIC # 10_run_simulation (WIP review copy, 2026-12-03, NOT RUN)
 # MAGIC Daily cycle on the original model (`characters` / `groups` / `inventory` / `transactions`): return unsold → restock shops → reprice.

@@ -1,4 +1,8 @@
 # Databricks notebook source
+# LEGACY (2026-12). Kept for history and the SQL Server -> PySpark migration comments.
+# Replaced by econ_lib.reprice() in wip/ (README "Legacy" table). Do not run against workspace.default:
+# it writes the old inventory model.
+
 # ================================================
 # 06_calculate_prices.py
 # DnD Shops ΓÇö Calculate current item values

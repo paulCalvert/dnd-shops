@@ -1,0 +1,48 @@
+# Daily party cycle (pilot design, 11/23 sync picks):
+#   18 check-in (close markets, units home, reprice, clock + 1)
+#   → 16 checkout (open tomorrow: per-party shelves + fresh default tills)
+#   → invariant tests on the new day
+# Both notebooks are re-run safe (sync_runs guards), so a failed run can just be repaired/re-run.
+# The Supabase half (tower_sync.py pull before 18, push after 16) runs on THE-TOWER, not here.
+
+resources:
+  jobs:
+    daily_party_cycle:
+      name: dnd-shops daily party cycle
+      max_concurrent_runs: 1
+      schedule:
+        quartz_cron_expression: "0 0 4 * * ?"   # 4:00 AM Pacific, placeholder until A4
+        timezone_id: America/Los_Angeles
+        pause_status: ${var.schedule_status}
+      tags:
+        project: dnd-shops
+        stage: wip
+      tasks:
+        - task_key: checkin
+          notebook_task:
+            notebook_path: ${var.wip_folder}/18_party_checkin
+            base_parameters:
+              sim_day: ""          # blank = today's sim_clock day
+
+        - task_key: checkout
+          depends_on:
+            - task_key: checkin
+          notebook_task:
+            notebook_path: ${var.wip_folder}/16_party_checkout
+            base_parameters:
+              sim_day: ""          # blank = clock day, which check-in just advanced
+              seed: ""
+
+        - task_key: test_trade_invariants
+          depends_on:
+            - task_key: checkout
+          notebook_task:
+            notebook_path: ${var.wip_folder}/T02_trade_invariants - Test Notebook
+            warehouse_id: ${var.warehouse_id}
+
+        - task_key: test_gold_and_events
+          depends_on:
+            - task_key: checkout
+          notebook_task:
+            notebook_path: ${var.wip_folder}/T05_gold_and_events - Test Notebook
+            warehouse_id: ${var.warehouse_id}

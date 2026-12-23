@@ -1,0 +1,36 @@
+# Job 1 needs nothing: stdlib unittest, no Spark, no secrets (~10 s).
+# Job 2 is commented out: `bundle validate` needs a Databricks token as a repo secret,
+# and bundle/databricks.yml's `profile: dnd-shops` would have to move to a local override (CI has no profile).
+
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pricing-unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pricing engine tests (pure Python, parity with econ_lib.unit_price_path)
+        run: python -m unittest discover -s wip/tests -v
+
+  # bundle-validate:
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - uses: databricks/setup-cli@main
+  #     - name: Validate Asset Bundle
+  #       working-directory: bundle
+  #       env:
+  #         DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+  #         DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+  #       run: databricks bundle validate -t wip

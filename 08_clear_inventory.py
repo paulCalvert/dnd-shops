@@ -1,3 +1,7 @@
+# LEGACY (2026-12). Kept for history and the SQL Server -> PySpark migration comments.
+# Replaced by 11_wip_setup reset=true in wip/ (README "Legacy" table). Do not run against workspace.default:
+# it writes the old inventory model.
+
 # ================================================
 # 08_clear_inventory.py
 # DnD Shops ΓÇö Reset inventory and transactions
