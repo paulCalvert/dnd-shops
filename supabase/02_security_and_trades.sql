@@ -179,3 +179,11 @@ GRANT EXECUTE ON FUNCTION dnd.buy_item(INT, INT, INT, NUMERIC)  TO authenticated
 GRANT EXECUTE ON FUNCTION dnd.sell_item(INT, INT, INT, NUMERIC) TO authenticated;
 GRANT EXECUTE ON FUNCTION dnd.my_party()      TO authenticated;
 GRANT EXECUTE ON FUNCTION dnd.my_adventurer() TO authenticated;
+-- The REVOKE above also takes dnd.keepalive() away from anon, which breaks the daily keep-alive
+-- (GitHub Action) if this file is re-run after 03_keepalive.sql. Give it back when it exists.
+DO $$
+BEGIN
+  IF to_regprocedure('dnd.keepalive()') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION dnd.keepalive() TO anon, authenticated;
+  END IF;
+END $$;
