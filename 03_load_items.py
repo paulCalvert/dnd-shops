@@ -345,12 +345,13 @@ if DEDUPE:
 
 # COMMAND ----------
 def repair_name(c):
-    return F.regexp_replace(F.regexp_replace(c, r"\x00", "ff"), r"^Sta of ", "Staff of ")
+    # 2026-12-23: + trailing " Sta" -> " Staff" ("Arcane Focus, Sta", "Druidic Focus, Wooden Sta": ligature lost at the end of the name)
+    return F.regexp_replace(F.regexp_replace(F.regexp_replace(c, r"\x00", "ff"), r"^Sta of ", "Staff of "), r" Sta$", " Staff")
 
 if FIX_NAMES:
     n_fixed = final.filter(F.col("item_name") != repair_name(F.col("item_name"))).count()
     final = final.withColumn("item_name", repair_name(F.col("item_name")))
-    print(f"names repaired: {n_fixed} (expected 27)")
+    print(f"names repaired: {n_fixed} (expected 30)")
 
 # COMMAND ----------
 # MAGIC %md

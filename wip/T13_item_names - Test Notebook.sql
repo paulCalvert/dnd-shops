@@ -13,6 +13,7 @@
 -- MAGIC | TC03 | Repaired names still containing NUL or starting "Sta of " | 0 | PASS 2026-12-23 (0) |
 -- MAGIC | TC04 (B) | WIP items after 03: NUL / "Sta of " names | 0 | PENDING (original, before 03: 27 = the bug) |
 -- MAGIC | TC05 (B) | WIP items after 03: same ids and same count as default.items | 746, 0 id changes | PENDING (before 03: 746 / 746 / 0) |
+-- MAGIC | TC06 (B) | WIP items after 03: names ending " Sta" (3rd pattern, added 2026-12-23 after PR #4: 438/622 "Druidic Focus, Wooden Sta", 495 "Arcane Focus, Sta") | 0 | PENDING (original, before the 03 re-run: 3 = the bug) |
 
 -- COMMAND ----------
 -- MAGIC %md
@@ -66,3 +67,8 @@ SELECT
 FROM workspace.dnd_shops_wip.items _w
 FULL OUTER JOIN workspace.default.items _d
     ON  _d.item_id = _w.item_id
+
+-- COMMAND ----------
+-- TC06
+SELECT COUNT_IF(item_name LIKE '% Sta') AS tc06_trailing_sta
+FROM workspace.dnd_shops_wip.items
