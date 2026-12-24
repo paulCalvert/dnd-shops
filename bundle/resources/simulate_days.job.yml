@@ -1,0 +1,44 @@
+# Solo-kingdom simulation (no parties): N simulated days, then the price/stock tests.
+# Replaces running `dbrun.py run 14_simulate_days days=N` + each T notebook by hand. Manual only (no schedule).
+
+resources:
+  jobs:
+    simulate_days:
+      name: dnd-shops simulate days
+      max_concurrent_runs: 1
+      parameters:
+        - name: days
+          default: "1"
+        - name: seed
+          default: "7"
+      tags:
+        project: dnd-shops
+        stage: wip
+      tasks:
+        - task_key: simulate
+          notebook_task:
+            notebook_path: ${var.wip_folder}/14_simulate_days
+            base_parameters:
+              days: "{{job.parameters.days}}"
+              seed: "{{job.parameters.seed}}"
+
+        - task_key: test_market_prices
+          depends_on:
+            - task_key: simulate
+          notebook_task:
+            notebook_path: ${var.wip_folder}/T01_market_prices - Test Notebook
+            warehouse_id: ${var.warehouse_id}
+
+        - task_key: test_trade_invariants
+          depends_on:
+            - task_key: simulate
+          notebook_task:
+            notebook_path: ${var.wip_folder}/T02_trade_invariants - Test Notebook
+            warehouse_id: ${var.warehouse_id}
+
+        - task_key: test_history_and_restock
+          depends_on:
+            - task_key: simulate
+          notebook_task:
+            notebook_path: ${var.wip_folder}/T06_history_and_restock - Test Notebook
+            warehouse_id: ${var.warehouse_id}

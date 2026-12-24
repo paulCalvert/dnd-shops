@@ -1,3 +1,7 @@
+# LEGACY (2026-12). Kept for history and the SQL Server -> PySpark migration comments.
+# Replaced by 12_open_market + econ_lib.restock() in wip/ (README "Legacy" table). Do not run against workspace.default:
+# it writes the old inventory model.
+
 # ================================================
 # 05_pull_items_to_shops.py
 # DnD Shops ΓÇö Transfer items from warehouse to a shop

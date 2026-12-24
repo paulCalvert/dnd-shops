@@ -1,4 +1,8 @@
 # Databricks notebook source
+# LEGACY (2026-12). Kept for history and the SQL Server -> PySpark migration comments.
+# Replaced by econ_lib.restock() + 18_party_checkin in wip/ (README "Legacy" table). Do not run against workspace.default:
+# it writes the old inventory model.
+
 # ================================================
 # 09_return_to_warehouse.py
 # DnD Shops ΓÇö Return unsold shop items to warehouse

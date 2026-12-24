@@ -1,0 +1,30 @@
+# DnD Shops: daily party cycle as a Databricks Asset Bundle (DRAFT, staged locally 2026-12-23)
+# Validate (read-only):  databricks bundle validate --profile dnd-shops
+# Schedule ships PAUSED. Unpause once the pilot picks nightly sync vs run-by-hand.
+#
+# Notebooks are NOT synced by this bundle: tasks point at the WIP workspace folder that dbrun.py import already fills.
+# Free Edition = serverless only, so no cluster blocks: notebook tasks run on serverless, SQL test notebooks on the warehouse.
+
+bundle:
+  name: dnd-shops
+
+variables:
+  warehouse_id:
+    description: SQL warehouse for the SQL test notebooks (same as wip/tools/local_config.json)
+    default: 5fc62be6ed980dca
+  wip_folder:
+    description: Workspace folder holding the WIP notebooks
+    default: /Users/${workspace.current_user.userName}/dnd-shops-wip
+  schedule_status:
+    description: PAUSED by default. UNPAUSED = nightly run
+    default: PAUSED
+
+include:
+  - resources/*.yml
+
+targets:
+  wip:
+    default: true
+    mode: development   # prefixes job names with [dev <user>] and keeps schedules paused
+    workspace:
+      profile: dnd-shops
