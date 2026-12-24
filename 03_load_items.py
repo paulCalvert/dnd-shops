@@ -16,6 +16,12 @@
 # MAGIC Tested by `T04_item_prices` (unit-aware parse) and `T08_dnd9_price_variants` (variant 1c-A: 547 priced items, 246 price changes vs. today).
 # MAGIC
 # MAGIC **Writes to `workspace.dnd_shops_wip.items` by default. It refuses to write to `default`** — swapping the real `default.items` is a separate step after the WIP rebuild checks out.
+# MAGIC
+# MAGIC **Duplicate items (2026-12-23, widget `dedupe_items`, default yes).** The PDF extraction wrote some items more than once:
+# MAGIC - **fragment**: a long item split across pages, one row per page. Only one row carries the cost; the rest have cost `0` (other_items) or blank (wondrous). The `0` rows became 0 gp Commons and 04 stocked ~9,700 units of them (all 43 are magic items: Ioun Stones, Robe of the Archmagi, Cubic Gate...)
+# MAGIC - **duplicate**: the same item in two or three CSVs, same price (Bag of Holding in wondrous_items and other_items, filed as Misc Gear). 56 rows
+# MAGIC
+# MAGIC Both keep their row and item_id (ids must not shift), lose their price and rarity (= not for sale, like every other unpriced item), and are listed in `item_aliases` (alias → canonical item) so 11 can move units owned by adventurers and shops onto the canonical item. Tested by `T12_dup_items`.
 
 # COMMAND ----------
 from pyspark.sql import functions as F
@@ -28,6 +34,15 @@ if (".default." in f".{TARGET}." or TARGET.lower().startswith("default.")) and d
     raise ValueError(f"Refusing to write {TARGET}: set allow_default=yes (Paul OK'd the DND-9 swap 2026-12-03)")
 
 SRC = "workspace.default"
+
+# Duplicate/fragment rows → not for sale + item_aliases (see header). "no" = the 2026-12-03 behaviour
+dbutils.widgets.dropdown("dedupe_items", "yes", ["yes", "no"])
+DEDUPE = dbutils.widgets.get("dedupe_items") == "yes"
+
+# Lost "ff" ligature in 27 names (PDF import): NUL byte → "ff", and "Sta of …" → "Staff of …". "no" = names as in default.items
+dbutils.widgets.dropdown("fix_names", "yes", ["yes", "no"])
+FIX_NAMES = dbutils.widgets.get("fix_names") == "yes"
+ALIASES = TARGET.rsplit(".", 1)[0] + ".item_aliases"
 
 # DND-9 descriptions. "current" = the CSV text as it is today.
 # "srd" (Paul's picks 2026-11-25) = SRD text (CC-BY-4.0, 2024 wording preferred) for exact + family matches,
@@ -169,7 +184,8 @@ for p in parts[1:]:
 
 # COMMAND ----------
 w = Window.orderBy("_src_order", "_src_row")
-final = all_items.withColumn("item_id", F.row_number().over(w)).select(
+numbered = all_items.withColumn("item_id", F.row_number().over(w))
+final = numbered.select(
     F.col("item_id").cast("int"),
     "item_name", "item_description", "item_weight", "item_ac", "item_stealth_disadv",
     "item_damage", "damage_type_id",
@@ -259,6 +275,86 @@ print(f"descriptions: source={DESCRIPTION_SOURCE}, {n_from_srd} from SRD (match_
 
 # COMMAND ----------
 # MAGIC %md
+# MAGIC ## Duplicate items (fragments + cross-CSV copies)
+# MAGIC Same name = same item (case and NUL bytes ignored). Per name, the **canonical** row is the priced one from the CSV the item belongs in:
+# MAGIC
+# MAGIC | Rank | Source |
+# MAGIC |---|---|
+# MAGIC | 1 | armor / weapons with a real class (Light, Martial Melee...) |
+# MAGIC | 2 | wondrous_items |
+# MAGIC | 3 | tools |
+# MAGIC | 4 | potions_and_oils |
+# MAGIC | 5 | poisons |
+# MAGIC | 6 | adventuring_gear |
+# MAGIC | 7 | other_items (subtype Misc Gear for everything) |
+# MAGIC | 8 | armor / weapons with no class (a wondrous item or a vial that landed in the wrong CSV) |
+# MAGIC
+# MAGIC Ties → lowest item_id. Every other row of that name becomes an alias:
+# MAGIC - **fragment**: priced exactly 0 and the name has another row. A unique 0 gp item (Dead Rat, River Stone: 23 junk trinkets) is real and stays
+# MAGIC - **duplicate**: priced > 0, but another priced row of the same name ranks higher
+# MAGIC
+# MAGIC Unpriced (NULL) rows of a duplicated name were never for sale and are left alone. A fragment whose name has no priced row (Dagger of Wounding, Greatsword of Sharpness: weapon-variant pages) gets canonical_item_id NULL.
+
+# COMMAND ----------
+def find_aliases(numbered):
+    """Alias rows (item_id, canonical_item_id, reason) from the numbered union, before descriptions."""
+    name_key = F.lower(F.trim(F.regexp_replace("item_name", r"\x00", "")))
+    src, sub = F.col("_src_order"), F.col("item_subtype_id")
+    src_rank = (F.when(src.isin(0, 1) & (sub != "63"), 1)  # armor / weapons with a class
+                 .when(src == 3, 2)                       # wondrous_items
+                 .when(src == 2, 3)                       # tools
+                 .when(src == 5, 4)                       # potions_and_oils
+                 .when(src == 6, 5)                       # poisons
+                 .when(src == 4, 6)                       # adventuring_gear
+                 .when(src == 7, 7)                       # other_items
+                 .otherwise(8))                           # armor / weapons, no class
+    df = numbered.select("item_id", name_key.alias("name_key"), F.col("item_min_price").alias("gp"),
+                         src_rank.alias("src_rank"))
+    by_name = Window.partitionBy("name_key")
+    df = df.withColumn("n_rows", F.count("*").over(by_name))
+    priced = df.filter(F.col("gp") > 0)
+    canon = (priced.withColumn("_rn", F.row_number().over(by_name.orderBy("src_rank", "item_id")))
+                   .groupBy("name_key")
+                   .agg(F.min(F.when(F.col("_rn") == 1, F.col("item_id"))).alias("canonical_item_id"),
+                        F.count("*").alias("n_priced")))
+    cand = df.join(canon, "name_key", "left")
+    is_frag = (F.col("gp") == 0) & (F.col("n_rows") > 1)
+    is_dup = (F.col("gp") > 0) & (F.col("n_priced") > 1) & (F.col("item_id") != F.col("canonical_item_id"))
+    return (cand.filter(is_frag | is_dup)
+                .select(F.col("item_id").cast("int"),
+                        F.col("canonical_item_id").cast("int"),
+                        F.when(is_frag, F.lit("fragment")).otherwise(F.lit("duplicate")).alias("reason")))
+
+if DEDUPE:
+    aliases = find_aliases(numbered)
+    flagged = aliases.select("item_id", F.lit(True).alias("_alias"))
+    final = (final.join(flagged, "item_id", "left")
+                  .withColumn("item_min_price", F.when(F.col("_alias"), F.lit(None)).otherwise(F.col("item_min_price")).cast("decimal(14,2)"))
+                  .withColumn("item_max_price", F.when(F.col("_alias"), F.lit(None)).otherwise(F.col("item_max_price")).cast("decimal(14,2)"))
+                  .withColumn("item_rarity_id", F.when(F.col("_alias"), F.lit(None)).otherwise(F.col("item_rarity_id")).cast("int"))
+                  .select(*final.columns))
+    alias_counts = {r.reason: r["count"] for r in aliases.groupBy("reason").count().collect()}
+    print(f"aliases: {alias_counts} (2026-12-23 analysis: fragment 43, duplicate 56)")
+
+# COMMAND ----------
+# MAGIC %md
+# MAGIC ## Repair names that lost an "ff" (fix_names=yes)
+# MAGIC The source PDF stored "ff" as one ligature glyph. The CSV import turned it into a NUL byte (22 names: `Sta\x00 of Fire`, `Quartersta\x00`, `Bronze Gri\x00on`)
+# MAGIC or dropped it (5 names: `Sta of Power`). Every NUL in a name was an "ff" (checked 12/23 against the SRD names), so the fix is a straight replace.
+# MAGIC Runs after descriptions + dedupe, which already ignore NULs when they match names. item_ids don't move: the check below repairs `default.items` names the same way before comparing.
+
+# COMMAND ----------
+def repair_name(c):
+    # 2026-12-23: + trailing " Sta" -> " Staff" ("Arcane Focus, Sta", "Druidic Focus, Wooden Sta": ligature lost at the end of the name)
+    return F.regexp_replace(F.regexp_replace(F.regexp_replace(c, r"\x00", "ff"), r"^Sta of ", "Staff of "), r" Sta$", " Staff")
+
+if FIX_NAMES:
+    n_fixed = final.filter(F.col("item_name") != repair_name(F.col("item_name"))).count()
+    final = final.withColumn("item_name", repair_name(F.col("item_name")))
+    print(f"names repaired: {n_fixed} (expected 30)")
+
+# COMMAND ----------
+# MAGIC %md
 # MAGIC ## Checks before writing
 # MAGIC 1. Same item count and the same name on every item_id as `default.items` (ids must not shift)
 # MAGIC 2. Priced items and price changes match T08's 1c numbers (547 priced, 246 changed). A small drift is possible: this version also reads `cp`/`sp`/`pp` abbreviations in the `Cost:` text, which T08 didn't
@@ -267,6 +363,8 @@ print(f"descriptions: source={DESCRIPTION_SOURCE}, {n_from_srd} from SRD (match_
 # No final.cache(): serverless compute doesn't support PERSIST (NOT_SUPPORTED_WITH_SERVERLESS)
 orig = spark.table(f"{SRC}.items").select("item_id", F.col("item_name").alias("orig_name"),
                                           F.col("item_min_price").alias("orig_gp"))
+if FIX_NAMES:  # compare like with like: same repair on default.items names (a real id shift still fails)
+    orig = orig.withColumn("orig_name", repair_name(F.col("orig_name")))
 cmp = final.join(orig, "item_id", "full_outer")
 
 n_new, n_orig = final.count(), orig.count()
@@ -276,7 +374,7 @@ changed = cmp.filter((F.col("orig_gp") > 0) & (F.col("item_min_price") > 0)
                      & (F.col("orig_gp").cast("decimal(14,2)") != F.col("item_min_price"))).count()
 
 print(f"items: {n_new} (default.items {n_orig}) · id/name mismatches: {name_mismatch}")
-print(f"priced > 0: {priced} (T08 1c: 547) · price changed vs default.items: {changed} (T08 1c: 246)")
+print(f"priced > 0: {priced} (T08 1c: 547; 491 with dedupe_items=yes, + 23 junk items at 0 gp = 514 for sale) · price changed vs default.items: {changed} (T08 1c: 246)")
 display(final.groupBy("item_rarity_id").count().orderBy("item_rarity_id"))
 
 if n_new != n_orig or name_mismatch:
@@ -287,5 +385,12 @@ final.write.format("delta").mode("overwrite").option("overwriteSchema", "true").
 if DESCRIPTION_SOURCE == "srd":
     # CC-BY-4.0 attribution travels with the table; the web pages show the same line in their footer
     spark.sql(f"COMMENT ON TABLE {TARGET} IS '{SRD_ATTRIBUTION}'")
+if DEDUPE:
+    # Read only the CSV tables, not TARGET, so writing it after the overwrite is safe
+    aliases.write.format("delta").mode("overwrite").option("overwriteSchema", "true").saveAsTable(ALIASES)
+    spark.sql(f"COMMENT ON TABLE {ALIASES} IS 'Rows of {TARGET} that repeat another item (PDF page fragments, cross-CSV copies). "
+              f"Not for sale; 11 moves adventurer/shop units onto canonical_item_id. Written by 03 (dedupe_items=yes)'")
+elif spark.catalog.tableExists(ALIASES):
+    spark.sql(f"DROP TABLE {ALIASES}")  # a stale alias list would hide items that are for sale again
 dbutils.notebook.exit(f"{TARGET}: {spark.table(TARGET).count()} items, {priced} priced, {changed} changed vs default.items, "
-                      f"{n_from_srd} descriptions from SRD")
+                      f"{n_from_srd} descriptions from SRD, aliases {alias_counts if DEDUPE else 'off'}")

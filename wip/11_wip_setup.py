@@ -27,6 +27,8 @@ ITEMS_SOURCE = dbutils.widgets.get("items_source")
 SRC = "workspace.default"
 WIP = "workspace.dnd_shops_wip"
 ITEMS = f"{WIP}.items" if ITEMS_SOURCE == "wip" else f"{SRC}.items"
+# Written next to the items table by 03 (dedupe_items=yes): duplicate/fragment rows → canonical item
+ALIASES = ITEMS.rsplit(".", 1)[0] + ".item_aliases"
 
 WAREHOUSE_CHAR_ID = 2   # DnD_Warehouse in default.characters
 COPPER_SCARAB_ID  = 3   # The Copper Scarab, Paul's original shop
@@ -39,14 +41,28 @@ existing = [r.tableName for r in spark.sql(f"SHOW TABLES IN {WIP}").collect() if
 if existing and not RESET:
     dbutils.notebook.exit(f"skipped: {len(existing)} tables already in {WIP} (run with reset=true to rebuild)")
 
-if ITEMS_SOURCE == "wip":
-    if "items" not in existing:
-        raise ValueError(f"items_source=wip but {WIP}.items doesn't exist: run the fixed 03 first")
-    for t in existing:            # keep the fixed 03's output, rebuild everything else
-        if t != "items":
-            spark.sql(f"DROP TABLE {WIP}.{t}")
-elif existing:
-    spark.sql(f"DROP SCHEMA {WIP} CASCADE")
+if ITEMS_SOURCE == "wip" and "items" not in existing:
+    raise ValueError(f"items_source=wip but {WIP}.items doesn't exist: run the fixed 03 first")
+if existing:
+    # Keep the fixed 03's output (items, item_aliases), its SRD staging, and backups/snapshots; rebuild everything else.
+    # 2026-12-23: wip mode used to keep only "items" (so a reset dropped item_aliases + the bak_* backups, restored via
+    # UNDROP), and default mode dropped the whole schema. Both modes now drop only tables they rebuild or scratch.
+    KEEP_TABLES = {"items", "item_aliases", "item_descriptions_srd"}
+    KEEP_PREFIXES = ("bak_", "items_pre_")
+    # Model tables 11-18 + tower_sync rebuild, and scratch from test runs / 10's sandbox: safe to drop
+    MODEL_TABLES = {"adventurers", "currency", "holdings", "item_rarity", "item_subtype", "item_type", "kingdom_events",
+                    "kingdom_items", "ledger", "market_config", "market_prices", "parties", "party_shops", "price_history",
+                    "shops", "sim_clock", "sync_runs", "trade_requests", "_checkout_batch"}
+    # 2026-12-23 draft: + exam practice scratch (PE pe_holdings, PA pa_bronze_trades). Not pb_: pipeline-owned tables go
+    # when the pipeline is deleted, so 11 still refuses on those (delete pb_price_history in the UI first)
+    SCRATCH_PREFIXES = ("t_", "t11", "sim_", "_pull_", "pe_", "pa_")
+    to_drop = [t for t in existing if t not in KEEP_TABLES and not t.startswith(KEEP_PREFIXES)]
+    unknown = [t for t in to_drop if t not in MODEL_TABLES and not t.startswith(SCRATCH_PREFIXES)]
+    if unknown:   # refuse instead of silently dropping something nobody listed (backups, staging, a new table)
+        raise ValueError(f"reset would drop tables it doesn't rebuild: {unknown}. Add them to KEEP_TABLES or MODEL_TABLES first")
+    for t in to_drop:
+        spark.sql(f"DROP TABLE {WIP}.{t}")
+    print(f"dropped {len(to_drop)}: {sorted(to_drop)}")
 spark.sql(f"CREATE SCHEMA IF NOT EXISTS {WIP} COMMENT 'DnD Shops WIP: kingdom economy build. Source data read from workspace.default.'")
 
 # COMMAND ----------
@@ -227,13 +243,38 @@ AS t(adventurer_id, adventurer_name, class_name, level, gold)
 # MAGIC ## Holdings
 # MAGIC Carried over from `default.inventory`, keeping `inventory_id` as `holding_id` so every unit can be traced back.
 # MAGIC Only priced items come across (unpriced items were never stocked anyway).
+# MAGIC
+# MAGIC **Duplicate items (2026-12-23).** If 03 wrote `item_aliases`, a unit of an alias item:
+# MAGIC - owned by an adventurer or a shop → moves to the canonical item (same holding_id; it's the same thing they already had)
+# MAGIC - in the warehouse, or with no canonical item → dropped. Warehouse stock of a duplicate was seeded on top of the canonical item's own stock, so keeping it would double the supply
+# MAGIC
+# MAGIC No `item_aliases` table → same as before.
 
 # COMMAND ----------
+if spark.catalog.tableExists(ALIASES):
+    spark.sql(f"CREATE OR REPLACE TEMP VIEW _item_aliases AS SELECT item_id, canonical_item_id FROM {ALIASES}")
+else:
+    spark.sql("CREATE OR REPLACE TEMP VIEW _item_aliases AS SELECT CAST(NULL AS INT) AS item_id, CAST(NULL AS INT) AS canonical_item_id WHERE 1 = 0")
+
+spark.sql(f"""
+CREATE OR REPLACE TEMP VIEW _inventory_mapped AS
+SELECT
+     inv.*
+    ,CASE
+        WHEN _a.item_id IS NULL THEN inv.item_id
+        WHEN inv.character_id <> {WAREHOUSE_CHAR_ID} THEN _a.canonical_item_id   -- NULL canonical → dropped below
+     END                                                AS mapped_item_id
+    ,_a.item_id IS NOT NULL                             AS is_remapped
+FROM {SRC}.inventory inv
+LEFT JOIN _item_aliases _a
+    ON  _a.item_id = inv.item_id
+""")
+
 spark.sql(f"""
 CREATE OR REPLACE TABLE {WIP}.holdings AS
 SELECT
      inv.inventory_id                                   AS holding_id
-    ,inv.item_id
+    ,inv.mapped_item_id                                 AS item_id
     ,CASE
         WHEN inv.character_id = {WAREHOUSE_CHAR_ID} THEN 'WAREHOUSE'
         WHEN inv.character_id = {COPPER_SCARAB_ID}  THEN 'SHOP'
@@ -244,9 +285,9 @@ SELECT
         ELSE inv.character_id
      END                                                AS owner_id
     ,COALESCE(inv.inventory_added_date, CURRENT_TIMESTAMP())  AS acquired_at
-FROM {SRC}.inventory inv
+FROM _inventory_mapped inv
 INNER JOIN {WIP}.kingdom_items _ki
-    ON  _ki.item_id = inv.item_id
+    ON  _ki.item_id = inv.mapped_item_id
 """)
 
 # DND-9: items priced for the first time by the fix (~81, mostly wondrous items) have no units in
@@ -262,7 +303,11 @@ if ITEMS_SOURCE == "wip":
         ,0                                                                   AS owner_id
         ,CURRENT_TIMESTAMP()                                                 AS acquired_at
     FROM {WIP}.kingdom_items _ki
-    LEFT ANTI JOIN {WIP}.holdings _h
+    LEFT ANTI JOIN (
+        -- units moved over from an alias don't count: a canonical item with only those still gets its warehouse stock
+        SELECT item_id FROM {WIP}.holdings
+        WHERE holding_id NOT IN (SELECT inventory_id FROM _inventory_mapped WHERE is_remapped)
+    ) _h
         ON  _h.item_id = _ki.item_id
     CROSS JOIN (SELECT COALESCE(MAX(holding_id), 0) AS max_id FROM {WIP}.holdings) _mx
     INNER JOIN (SELECT EXPLODE(SEQUENCE(1, {max(BASELINE_COPIES.values())})) AS copy_no) _n
