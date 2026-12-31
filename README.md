@@ -11,11 +11,11 @@ CSV item lists ──▶ 03 load items ──▶ items (746, 514 for sale)
                                         │
                      11 setup ──▶ holdings (one row per unit, ~83k) + shops + adventurers
                                         │
-   daily:  12 open market ─▶ trades (econ_lib / 17) ─▶ reprice ─▶ price_history
-   multi-party:  16 checkout ─▶ Supabase (live trades) ─▶ 18 check-in
+   daily:  16 checkout ─▶ party trades (17 / Supabase) ─▶ 18 check-in ─▶ reprice ─▶ price_history
+   simulation only:  12 open market ─▶ 14 simulate days
 ```
 
-**Price** = base × clamp((stock / baseline) ^ −elasticity, floor, ceiling) × event. Knobs are per rarity. Price is re-quoted after every unit, so buying five costs more than five times the sticker.
+**Price** = base × clamp((stock / baseline) ^ −elasticity, floor, ceiling) × event. Knobs are per rarity. Prices stay fixed all day and are recalculated once every shop has returned its stock. The full daily cycle: [OFFICIAL_MODEL.md](docs/OFFICIAL_MODEL.md).
 
 **Databricks** owns the kingdom: catalog, every unit, prices, history, ledger. **Supabase** (Postgres) holds one market day: party shelves, purses, tills, trades. Buys and sells run as one locked transaction in Postgres; Databricks pulls the day back at check-in. Model diagram: [SCHEMA.md](docs/SCHEMA.md).
 
@@ -37,9 +37,9 @@ CI runs the unit tests on every pull request (`.github/workflows/tests.yml`).
 |---|---|
 | 03 | Load and clean the catalog (prices, SRD descriptions, duplicate and fragment rows folded into aliases). Lives at root |
 | 11 | Build or reset a schema: kingdom items, holdings, shops, adventurers |
-| 12 | Open the day's market: restock shelves by shop specialty |
-| 13 / 17 | Trade demo (solo) / party trades |
-| 14 | Simulate N days: NPC traffic, events, reprice |
+| 12 | Simulation only. Open the day's market: restock shelves by shop specialty |
+| 13 / 17 | Trade demo (simulation only) / party trades |
+| 14 | Simulation only. Simulate N days: NPC traffic, events, reprice |
 | 15 | Process a queued trade batch |
 | 16 / 18 | Party checkout / check-in (the daily sync) |
 | `econ_lib` | Shared pricing and trade functions |

@@ -1,6 +1,8 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC # 14 · Simulate market days
+# MAGIC **Simulation only.** One kingdom, no parties. The official daily cycle is 16 → 17 → 18.
+# MAGIC
 # MAGIC Runs `simulate_day()` N times: maybe a kingdom event, restock, NPC buying and selling, reprice, price history.
 # MAGIC This is the daily cycle `10_run_simulation` was building toward, with NPC traffic added so the market moves between real sessions.
 

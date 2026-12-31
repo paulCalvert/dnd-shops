@@ -3,7 +3,10 @@
 # MAGIC # DnD Shops WIP · kingdom economy
 # MAGIC Built on top of notebooks 01–10 in `dnd-shops/`, which stay untouched. Everything here reads `workspace.default.*` and writes only to `workspace.dnd_shops_wip`.
 # MAGIC
-# MAGIC **The loop:** an adventurer logs in → a shop offers what the kingdom has in stock → the shopkeeper prices it by supply and demand →
+# MAGIC **Official model (Paul, 2026-12-30):** kingdom stock → random stock to each party's copy of the shops (`16_party_checkout`) → trades at fixed prices (`17_party_trades`) →
+# MAGIC shops return all stock and values are recalculated (`18_party_checkin`). Everything below describes the older single-kingdom version, kept for **simulation only**.
+# MAGIC
+# MAGIC **The simulation loop:** an adventurer logs in → a shop offers what the kingdom has in stock → the shopkeeper prices it by supply and demand →
 # MAGIC buying takes the unit out of the kingdom and the price goes up → selling brings it back and the price goes down.
 # MAGIC
 # MAGIC ## Run order

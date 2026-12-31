@@ -56,4 +56,4 @@ flowchart LR
     E --> A
 ```
 
-Solo model (no parties): `14_simulate_days` runs events → restock → NPC traffic → reprice → history for N days. Both loops are defined as jobs in `bundle/`.
+This is the official model (`OFFICIAL_MODEL.md`). Simulation only (one kingdom, no parties): `14_simulate_days` runs events → restock → NPC traffic → reprice → history for N days. Both loops are defined as jobs in `bundle/`.

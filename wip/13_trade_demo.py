@@ -1,6 +1,8 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC # 13 · Trade demo: buy, sell, and the trade queue
+# MAGIC **Simulation only.** One kingdom, no parties. The official daily cycle is 16 → 17 → 18.
+# MAGIC
 # MAGIC Walks Pip Thistledown (Lantern Guild, demo party) through one of each trade, printing the market price before and after.
 # MAGIC Expected: buying lowers kingdom stock, so the price goes **up**; selling raises stock, so the price goes **down**.
 

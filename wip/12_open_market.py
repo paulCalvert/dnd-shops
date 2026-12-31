@@ -1,6 +1,8 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC # 12 · Open the market (day 1)
+# MAGIC **Simulation only.** One kingdom, no parties. The official daily cycle is 16 → 17 → 18.
+# MAGIC
 # MAGIC Prices every item from kingdom stock, fills the shop shelves, and saves day 1 to `price_history`.
 # MAGIC Replaces running 09 → 05 → 06 by hand (what `10_run_simulation` was heading toward).
 

@@ -22,7 +22,7 @@ Two things didn't carry over. The procedures assumed one writer and one kingdom.
 | Tests | 12 test notebooks, original vs proposed logic side by side | `wip/T01`–`T12` |
 | Tooling | local CLI runners for SQL, notebooks, tests and the Supabase sync | `tools/` |
 
-**Pricing:** `market = base × clamp((kingdom_qty / baseline_qty) ^ -elasticity, floor, ceiling) × event_mult`. Shops sell at a markup and buy back at a rate below market. Multi-unit trades re-price after every unit.
+**Pricing:** `market = base × clamp((kingdom_qty / baseline_qty) ^ -elasticity, floor, ceiling) × event_mult`. Shops sell at a markup and buy back at a rate below market. Prices stay fixed all day and are recalculated once every shop has returned its stock.
 
 ## Design decisions
 
