@@ -1,15 +1,16 @@
 # DnD Shops · Supabase keep-alive
-# STAGED, NOT ACTIVE. To switch on: copy to .github/workflows/supabase-keepalive.yml in paulCalvert/dnd-shops,
-# add repo secret SUPABASE_ANON_KEY (Supabase → Project Settings → API Keys → anon / publishable), push.
+# Needs repo secret SUPABASE_ANON_KEY (Supabase → Project Settings → API Keys → anon / publishable).
 #
-# Free-tier Supabase pauses after 7 days with no activity. This calls dnd.keepalive() once a day,
-# which runs a real query, so the project never gets near 7 days idle.
+# Free-tier Supabase pauses projects without "sufficient" database activity over the past 7 days.
+# The docs suggest "a few user requests to the database each day" and publish no exact number.
+# One call a day still got a pause warning (2026-12-30), so this makes 5 calls every 4 hours (~30 a day).
+# Each call runs a real query through dnd.keepalive(). It can't wake a project that is already paused.
 
 name: supabase-keepalive
 
 on:
   schedule:
-    - cron: "17 12 * * *"   # daily 12:17 UTC (4:17/5:17 AM Pacific). Off the hour: GitHub delays top-of-hour crons
+    - cron: "17 */4 * * *"   # every 4 hours at :17 UTC. Off the hour: GitHub delays top-of-hour crons
   workflow_dispatch: {}      # "Run workflow" button for a manual test
 
 permissions: {}
@@ -17,23 +18,26 @@ permissions: {}
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
-      - name: Call dnd.keepalive()
+      - name: Call dnd.keepalive() 5 times
         env:
           SUPABASE_URL: https://ypipkordvwrrwjwmivrv.supabase.co
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           set -euo pipefail
-          code=$(curl -sS -o body.json -w "%{http_code}" --max-time 30 \
-            -X POST "$SUPABASE_URL/rest/v1/rpc/keepalive" \
-            -H "apikey: $SUPABASE_ANON_KEY" \
-            -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
-            -H "Content-Profile: dnd" \
-            -H "Content-Type: application/json" \
-            -d '{}')
-          cat body.json; echo
-          if [ "$code" != "200" ]; then
-            echo "::error::keepalive returned HTTP $code (paused project = DNS failure or 5xx)"
-            exit 1
-          fi
+          for i in 1 2 3 4 5; do
+            code=$(curl -sS -o body.json -w "%{http_code}" --max-time 30 \
+              -X POST "$SUPABASE_URL/rest/v1/rpc/keepalive" \
+              -H "apikey: $SUPABASE_ANON_KEY" \
+              -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+              -H "Content-Profile: dnd" \
+              -H "Content-Type: application/json" \
+              -d '{}')
+            echo "call $i: HTTP $code $(cat body.json)"
+            if [ "$code" != "200" ]; then
+              echo "::error::keepalive call $i returned HTTP $code (paused project = DNS failure or 5xx)"
+              exit 1
+            fi
+            if [ "$i" -lt 5 ]; then sleep 5; fi
+          done
